@@ -1,0 +1,13 @@
+#!/usr/bin/env sh
+set -eu
+
+action="${1:-}"
+
+case "$action" in
+  add|del|delete|show)
+    exit 0
+    ;;
+  *)
+    exit 0
+    ;;
+esac

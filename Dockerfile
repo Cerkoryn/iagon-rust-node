@@ -41,11 +41,14 @@ LABEL org.opencontainers.image.title="Iagon Rust Node" \
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates bash tini \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /root/iagon-node /mnt/iagon-storage /mnt/backup
+    && mkdir -p /root/iagon-node /mnt/iagon-storage /mnt/backup /run/openrc \
+    && touch /run/openrc/softlevel
 
 COPY --from=installer /usr/local/bin/iagon-node /usr/local/bin/iagon-node
+COPY scripts/openrc-shims/rc-service /sbin/rc-service
+COPY scripts/openrc-shims/rc-update /sbin/rc-update
 COPY entrypoint.sh /usr/local/bin/iagon-entrypoint
-RUN chmod +x /usr/local/bin/iagon-entrypoint \
+RUN chmod +x /usr/local/bin/iagon-entrypoint /sbin/rc-service /sbin/rc-update \
     && test "$(iagon-node --version)" = "iagon-node ${IAGON_NODE_VERSION}"
 
 VOLUME ["/root/iagon-node", "/mnt/iagon-storage"]

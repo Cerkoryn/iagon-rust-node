@@ -4,10 +4,12 @@ Container image for running the Iagon Rust storage node in Docker and TrueNAS Ap
 
 This image replaces the legacy `iag-cli-linux` wrapper with Iagon's current `iagon-node` CLI. It is designed for a careful migration from an existing legacy node and keeps the same container-facing paths used by the previous Docker setup.
 
+The image includes minimal OpenRC compatibility shims because the Iagon CLI checks for a Linux service manager during registration/status operations, even when the node is intended to run in the foreground inside Docker.
+
 ## Image
 
 ```text
-ghcr.io/cerkoryn/iagon-rust-node:2.0.4
+ghcr.io/cerkoryn/iagon-rust-node:2.0.5
 ```
 
 Use a pinned version tag for node infrastructure after testing. The `latest` tag is published for convenience, but TrueNAS deployments should prefer a known-good pinned tag.
@@ -39,7 +41,7 @@ Set `IAGON_MODE` to choose what the container does.
 Command arguments may also be used as a mode override, for example:
 
 ```bash
-docker run --rm ghcr.io/cerkoryn/iagon-rust-node:2.0.4 version
+docker run --rm ghcr.io/cerkoryn/iagon-rust-node:2.0.5 version
 ```
 
 Keep `IAGON_CONFIG_DIR=/root/iagon-node` for normal `start` and `info` usage. The Rust CLI does not expose a `--data-dir` flag for those commands, so the container refuses non-default config paths in those modes.
@@ -70,7 +72,7 @@ Recommended mounts for the first Rust app:
 Recommended one-time conversion settings:
 
 ```text
-Image: ghcr.io/cerkoryn/iagon-rust-node:2.0.4
+Image: ghcr.io/cerkoryn/iagon-rust-node:2.0.5
 IAGON_MODE=register-legacy
 IAGON_AUTO_YES=1
 Restart policy: not "Unless Stopped" during registration
@@ -98,7 +100,7 @@ docker run --rm -it \
   -e IAGON_AUTO_YES=1 \
   -v /path/to/iagon-rust-config:/root/iagon-node \
   -v /path/to/iagon-storage:/mnt/iagon-storage \
-  ghcr.io/cerkoryn/iagon-rust-node:2.0.4
+  ghcr.io/cerkoryn/iagon-rust-node:2.0.5
 ```
 
 Start the node:
@@ -110,7 +112,7 @@ docker run -d \
   -e IAGON_MODE=start \
   -v /path/to/iagon-rust-config:/root/iagon-node \
   -v /path/to/iagon-storage:/mnt/iagon-storage \
-  ghcr.io/cerkoryn/iagon-rust-node:2.0.4
+  ghcr.io/cerkoryn/iagon-rust-node:2.0.5
 ```
 
 Run the version check:
@@ -119,7 +121,7 @@ Run the version check:
 docker run --rm \
   -v /path/to/iagon-rust-config:/root/iagon-node \
   -v /path/to/iagon-storage:/mnt/iagon-storage \
-  ghcr.io/cerkoryn/iagon-rust-node:2.0.4 version
+  ghcr.io/cerkoryn/iagon-rust-node:2.0.5 version
 ```
 
 ## Build
@@ -127,7 +129,7 @@ docker run --rm \
 ```bash
 docker build \
   --build-arg IAGON_NODE_VERSION=2.0.4 \
-  -t ghcr.io/cerkoryn/iagon-rust-node:2.0.4 .
+  -t ghcr.io/cerkoryn/iagon-rust-node:2.0.5 .
 ```
 
 The build verifies that the installed CLI reports:
@@ -139,15 +141,23 @@ iagon-node 2.0.4
 After building, run a local smoke test:
 
 ```bash
-docker run --rm ghcr.io/cerkoryn/iagon-rust-node:2.0.4 version
+docker run --rm ghcr.io/cerkoryn/iagon-rust-node:2.0.5 version
 ```
 
 This should print `iagon-node 2.0.4`.
 
+Check the OpenRC compatibility shim used by the Iagon CLI service-manager detection:
+
+```bash
+docker run --rm ghcr.io/cerkoryn/iagon-rust-node:2.0.5 shell -lc "test -f /run/openrc/softlevel && rc-service iagon-node status || true"
+```
+
+This should print `* status: stopped`, not `Only systemd and openrc are supported on Linux`.
+
 Check the registration mode guardrail:
 
 ```bash
-docker run --rm ghcr.io/cerkoryn/iagon-rust-node:2.0.4 start
+docker run --rm ghcr.io/cerkoryn/iagon-rust-node:2.0.5 start
 ```
 
 With no config mounted, this should fail with a clear message telling you to run registration first.
@@ -164,6 +174,6 @@ Published tags:
 
 ```text
 latest
-2.0.4
+2.0.5
 sha-<git-sha>
 ```

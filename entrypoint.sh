@@ -19,6 +19,8 @@ if [ "${IAGON_AUTO_YES:-0}" = "1" ]; then
 fi
 
 mkdir -p "$CONFIG_DIR" "$STORAGE_PATH" /mnt/backup
+mkdir -p /run/openrc
+touch /run/openrc/softlevel
 
 require_default_config_dir() {
   if [ "$CONFIG_DIR" != "$DEFAULT_CONFIG_DIR" ]; then

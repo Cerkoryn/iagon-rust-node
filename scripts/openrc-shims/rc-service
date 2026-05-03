@@ -1,0 +1,25 @@
+#!/usr/bin/env sh
+set -eu
+
+service="${1:-}"
+action="${2:-}"
+
+if [ -z "$service" ]; then
+  echo "usage: rc-service <service> <action>" >&2
+  exit 1
+fi
+
+case "$action" in
+  status)
+    echo " * status: stopped"
+    exit 3
+    ;;
+  start|stop|restart)
+    echo " * ${action} ${service}: noop in container"
+    exit 0
+    ;;
+  *)
+    echo "unsupported rc-service action: ${action}" >&2
+    exit 1
+    ;;
+esac

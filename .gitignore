@@ -6,3 +6,5 @@
 .env.*
 !.env.example
 iagon-rust-node-truenas-migration.md
+iagon-node-linux-x86_64.tgz
+iagon-pkg/
