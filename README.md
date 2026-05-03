@@ -9,10 +9,16 @@ The image includes minimal OpenRC compatibility shims because the Iagon CLI chec
 ## Image
 
 ```text
-ghcr.io/cerkoryn/iagon-rust-node:2.0.6
+ghcr.io/cerkoryn/iagon-rust-node:0.1.0
 ```
 
-Use a pinned version tag for node infrastructure after testing. The `latest` tag is published for convenience, but TrueNAS deployments should prefer a known-good pinned tag.
+Image tags are container release versions, not Iagon binary versions. This image currently bundles:
+
+```text
+iagon-node 2.0.4
+```
+
+Use a pinned image tag for node infrastructure after testing. The `latest` tag is published for convenience, but TrueNAS deployments should prefer a known-good pinned tag for repeatable rollback.
 
 ## Runtime Paths
 
@@ -35,7 +41,7 @@ Set `IAGON_MODE` to choose what the container does.
 | `register-legacy` | Converts an existing legacy config mounted at `/root/iagon-node`. |
 | `register-auth-key` | Migrates an existing node using `IAGON_AUTH_KEY` and stores data in `/mnt/iagon-storage`. |
 | `register-new` | Registers a new node and stores data in `/mnt/iagon-storage`. |
-| `info` | Runs `iagon-node info`. This may fail in containers because the CLI checks for systemd/openrc. |
+| `info` | Runs `iagon-node info`. The service-status field is not authoritative in this container. |
 | `version` | Prints `iagon-node --version`. |
 | `benchmark` | Runs `iagon-node benchmark`. |
 | `shell` | Opens `/bin/bash`. |
@@ -43,7 +49,7 @@ Set `IAGON_MODE` to choose what the container does.
 Command arguments may also be used as a mode override, for example:
 
 ```bash
-docker run --rm ghcr.io/cerkoryn/iagon-rust-node:2.0.6 version
+docker run --rm ghcr.io/cerkoryn/iagon-rust-node:0.1.0 version
 ```
 
 Keep `IAGON_CONFIG_DIR=/opt/iagon/iagon-node` for normal `start` and `info` usage. The Rust CLI does not expose a `--data-dir` flag for those commands, so the container refuses non-default config paths in those modes.
@@ -59,6 +65,20 @@ Keep `IAGON_CONFIG_DIR=/opt/iagon/iagon-node` for normal `start` and `info` usag
 | `IAGON_STORAGE_PATH` | `/mnt/iagon-storage` | Used by auth-key and new-node registration modes. |
 | `IAGON_AUTO_YES` | `0` | Set to `1` to pass `--yes` to registration commands. |
 | `IAGON_AUTH_KEY` | unset | Required only for `register-auth-key`. |
+
+## Service Status in Containers
+
+Do not run `iagon-node service install`, `iagon-node service start`, or `iagon-node service stop` in this image. Those commands are for host OS service managers such as systemd or OpenRC. In Docker and TrueNAS, the container runtime is the service manager and `iagon-node start` is the foreground process.
+
+`iagon-node info` may show `Service Status: Stopped` even while the node is running correctly. That field reflects OS service-manager state, not Docker foreground-process state. Verify container runtime health with:
+
+```bash
+docker ps --filter name=iagon-rust
+docker logs ix-iagon-rust-iagon-rust-1
+docker exec -it ix-iagon-rust-iagon-rust-1 ps aux | grep '[i]agon-node'
+```
+
+Healthy runtime signs include the container being `Up`, a running `iagon-node start --log info` process, logs containing `Startup signal sent successfully. is_active=true`, and port `1024/tcp` listening on the host.
 
 ## TrueNAS Legacy Migration
 
@@ -78,7 +98,7 @@ The `/root/iagon-node` mount is the copied legacy config. The Rust CLI migrates 
 Recommended one-time conversion settings:
 
 ```text
-Image: ghcr.io/cerkoryn/iagon-rust-node:2.0.6
+Image: ghcr.io/cerkoryn/iagon-rust-node:0.1.0
 IAGON_MODE=register-legacy
 IAGON_AUTO_YES=1
 Restart policy: not "Unless Stopped" during registration
@@ -110,7 +130,7 @@ docker run --rm -it \
   -v /path/to/iagon-rust-app:/opt/iagon \
   -v /path/to/iagon-rust-config:/root/iagon-node \
   -v /path/to/iagon-storage:/mnt/iagon-storage \
-  ghcr.io/cerkoryn/iagon-rust-node:2.0.6
+  ghcr.io/cerkoryn/iagon-rust-node:0.1.0
 ```
 
 Start the node:
@@ -122,7 +142,7 @@ docker run -d \
   -e IAGON_MODE=start \
   -v /path/to/iagon-rust-app:/opt/iagon \
   -v /path/to/iagon-storage:/mnt/iagon-storage \
-  ghcr.io/cerkoryn/iagon-rust-node:2.0.6
+  ghcr.io/cerkoryn/iagon-rust-node:0.1.0
 ```
 
 Run the version check:
@@ -131,15 +151,16 @@ Run the version check:
 docker run --rm \
   -v /path/to/iagon-rust-app:/opt/iagon \
   -v /path/to/iagon-storage:/mnt/iagon-storage \
-  ghcr.io/cerkoryn/iagon-rust-node:2.0.6 version
+  ghcr.io/cerkoryn/iagon-rust-node:0.1.0 version
 ```
 
 ## Build
 
 ```bash
 docker build \
+  --build-arg IMAGE_VERSION=0.1.0 \
   --build-arg IAGON_NODE_VERSION=2.0.4 \
-  -t ghcr.io/cerkoryn/iagon-rust-node:2.0.6 .
+  -t ghcr.io/cerkoryn/iagon-rust-node:0.1.0 .
 ```
 
 The build verifies that the installed CLI reports:
@@ -151,7 +172,7 @@ iagon-node 2.0.4
 After building, run a local smoke test:
 
 ```bash
-docker run --rm ghcr.io/cerkoryn/iagon-rust-node:2.0.6 version
+docker run --rm ghcr.io/cerkoryn/iagon-rust-node:0.1.0 version
 ```
 
 This should print `iagon-node 2.0.4`.
@@ -159,15 +180,15 @@ This should print `iagon-node 2.0.4`.
 Check the OpenRC compatibility shim used by the Iagon CLI service-manager detection:
 
 ```bash
-docker run --rm ghcr.io/cerkoryn/iagon-rust-node:2.0.6 shell -lc "test -f /run/openrc/softlevel && rc-service iagon-node status || true"
+docker run --rm ghcr.io/cerkoryn/iagon-rust-node:0.1.0 shell -lc "test -f /run/openrc/softlevel && rc-service iagon-node status || true"
 ```
 
-This should print `* status: stopped`, not `Only systemd and openrc are supported on Linux`.
+This should print `* status: stopped`, not `Only systemd and openrc are supported on Linux`. This validates the minimal compatibility shim only; it is not a runtime health check.
 
 Check the registration mode guardrail:
 
 ```bash
-docker run --rm ghcr.io/cerkoryn/iagon-rust-node:2.0.6 start
+docker run --rm ghcr.io/cerkoryn/iagon-rust-node:0.1.0 start
 ```
 
 With no config mounted, this should fail with a clear message telling you to run registration first.
@@ -184,6 +205,8 @@ Published tags:
 
 ```text
 latest
-2.0.6
+0.1.0
 sha-<git-sha>
 ```
+
+Create release tags with the container image version, for example `v0.1.0`. The workflow uses that tag for the image tag and OCI image version label while keeping `IAGON_NODE_VERSION` as the bundled binary version check.

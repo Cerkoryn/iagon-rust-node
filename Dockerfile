@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1
 
 ARG IAGON_NODE_VERSION=2.0.4
+ARG IMAGE_VERSION=0.1.0
 
 FROM ubuntu:24.04 AS installer
 ARG IAGON_NODE_VERSION
@@ -26,6 +27,7 @@ RUN set -eux; \
 
 FROM ubuntu:24.04
 ARG IAGON_NODE_VERSION
+ARG IMAGE_VERSION
 ENV DEBIAN_FRONTEND=noninteractive \
     IAGON_MODE=start \
     IAGON_LOG_LEVEL=info \
@@ -36,7 +38,8 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 LABEL org.opencontainers.image.title="Iagon Rust Node" \
       org.opencontainers.image.description="Containerized Iagon Rust storage node for Docker and TrueNAS" \
-      org.opencontainers.image.version="${IAGON_NODE_VERSION}" \
+      org.opencontainers.image.version="${IMAGE_VERSION}" \
+      org.opencontainers.image.iagon-node.version="${IAGON_NODE_VERSION}" \
       org.opencontainers.image.source="https://github.com/Cerkoryn/iagon-rust-node"
 
 RUN apt-get update \

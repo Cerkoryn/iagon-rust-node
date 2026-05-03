@@ -12,6 +12,7 @@ on:
 
 env:
   IMAGE_NAME: ghcr.io/cerkoryn/iagon-rust-node
+  IMAGE_VERSION: 0.1.0
   IAGON_NODE_VERSION: 2.0.4
 
 permissions:
@@ -47,12 +48,23 @@ jobs:
             type=semver,pattern={{version}}
             type=sha,prefix=sha-
 
+      - name: Resolve image version
+        id: image-version
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" == v* ]]; then
+            echo "value=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "value=${IMAGE_VERSION}" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Build and publish
         uses: docker/build-push-action@v6
         with:
           context: .
           push: ${{ github.event_name != 'pull_request' }}
           build-args: |
+            IMAGE_VERSION=${{ steps.image-version.outputs.value }}
             IAGON_NODE_VERSION=${{ env.IAGON_NODE_VERSION }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
