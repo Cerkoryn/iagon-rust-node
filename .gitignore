@@ -1,0 +1,8 @@
+*.tgz
+*.tar
+*.tar.gz
+*.log
+.env
+.env.*
+!.env.example
+iagon-rust-node-truenas-migration.md

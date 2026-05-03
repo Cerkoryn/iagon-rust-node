@@ -1,0 +1,169 @@
+# Iagon Rust Node Docker Image
+
+Container image for running the Iagon Rust storage node in Docker and TrueNAS Apps.
+
+This image replaces the legacy `iag-cli-linux` wrapper with Iagon's current `iagon-node` CLI. It is designed for a careful migration from an existing legacy node and keeps the same container-facing paths used by the previous Docker setup.
+
+## Image
+
+```text
+ghcr.io/cerkoryn/iagon-rust-node:2.0.4
+```
+
+Use a pinned version tag for node infrastructure after testing. The `latest` tag is published for convenience, but TrueNAS deployments should prefer a known-good pinned tag.
+
+## Runtime Paths
+
+| Purpose | Container path |
+| --- | --- |
+| Node config and identity | `/root/iagon-node` |
+| Storage shard data | `/mnt/iagon-storage` |
+| Optional backup mount | `/mnt/backup` |
+| Node port | `1024/tcp` |
+
+## Modes
+
+Set `IAGON_MODE` to choose what the container does.
+
+| Mode | Behavior |
+| --- | --- |
+| `start` | Starts the node in the foreground. This is the normal runtime mode. |
+| `register-legacy` | Converts an existing legacy config mounted at `/root/iagon-node`. |
+| `register-auth-key` | Migrates an existing node using `IAGON_AUTH_KEY` and stores data in `/mnt/iagon-storage`. |
+| `register-new` | Registers a new node and stores data in `/mnt/iagon-storage`. |
+| `info` | Runs `iagon-node info`. This may fail in containers because the CLI checks for systemd/openrc. |
+| `version` | Prints `iagon-node --version`. |
+| `benchmark` | Runs `iagon-node benchmark`. |
+| `shell` | Opens `/bin/bash`. |
+
+Command arguments may also be used as a mode override, for example:
+
+```bash
+docker run --rm ghcr.io/cerkoryn/iagon-rust-node:2.0.4 version
+```
+
+Keep `IAGON_CONFIG_DIR=/root/iagon-node` for normal `start` and `info` usage. The Rust CLI does not expose a `--data-dir` flag for those commands, so the container refuses non-default config paths in those modes.
+
+## Environment Variables
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `IAGON_MODE` | `start` | Container operation mode. |
+| `IAGON_LOG_LEVEL` | `info` | Passed to `iagon-node --log`. Valid values are `error`, `warn`, `info`, `debug`, and `trace`. |
+| `IAGON_CONFIG_DIR` | `/root/iagon-node` | Keep this default for TrueNAS migration unless testing proves another path is required. |
+| `IAGON_STORAGE_PATH` | `/mnt/iagon-storage` | Used by auth-key and new-node registration modes. |
+| `IAGON_AUTO_YES` | `0` | Set to `1` to pass `--yes` to registration commands. |
+| `IAGON_AUTH_KEY` | unset | Required only for `register-auth-key`. |
+
+## TrueNAS Legacy Migration
+
+Do not run the legacy node and Rust node at the same time.
+
+Recommended mounts for the first Rust app:
+
+```text
+/mnt/Business/Crypto/Iagon/iagon-rust-config -> /root/iagon-node
+/mnt/Business/Crypto/Iagon/iagon-storage     -> /mnt/iagon-storage
+/mnt/Business/Crypto/Iagon/backup            -> /mnt/backup
+```
+
+Recommended one-time conversion settings:
+
+```text
+Image: ghcr.io/cerkoryn/iagon-rust-node:2.0.4
+IAGON_MODE=register-legacy
+IAGON_AUTO_YES=1
+Restart policy: not "Unless Stopped" during registration
+```
+
+After registration completes, switch the same TrueNAS app to:
+
+```text
+IAGON_MODE=start
+Restart policy: Unless Stopped
+Host port: 1024
+Container port: 1024
+Protocol: TCP
+```
+
+Verify logs and the Iagon dashboard before deleting the old app definition or old backups.
+
+## Local Docker Examples
+
+Register a copied legacy config:
+
+```bash
+docker run --rm -it \
+  -e IAGON_MODE=register-legacy \
+  -e IAGON_AUTO_YES=1 \
+  -v /path/to/iagon-rust-config:/root/iagon-node \
+  -v /path/to/iagon-storage:/mnt/iagon-storage \
+  ghcr.io/cerkoryn/iagon-rust-node:2.0.4
+```
+
+Start the node:
+
+```bash
+docker run -d \
+  --name iagon-rust-node \
+  -p 1024:1024/tcp \
+  -e IAGON_MODE=start \
+  -v /path/to/iagon-rust-config:/root/iagon-node \
+  -v /path/to/iagon-storage:/mnt/iagon-storage \
+  ghcr.io/cerkoryn/iagon-rust-node:2.0.4
+```
+
+Run the version check:
+
+```bash
+docker run --rm \
+  -v /path/to/iagon-rust-config:/root/iagon-node \
+  -v /path/to/iagon-storage:/mnt/iagon-storage \
+  ghcr.io/cerkoryn/iagon-rust-node:2.0.4 version
+```
+
+## Build
+
+```bash
+docker build \
+  --build-arg IAGON_NODE_VERSION=2.0.4 \
+  -t ghcr.io/cerkoryn/iagon-rust-node:2.0.4 .
+```
+
+The build verifies that the installed CLI reports:
+
+```text
+iagon-node 2.0.4
+```
+
+After building, run a local smoke test:
+
+```bash
+docker run --rm ghcr.io/cerkoryn/iagon-rust-node:2.0.4 version
+```
+
+This should print `iagon-node 2.0.4`.
+
+Check the registration mode guardrail:
+
+```bash
+docker run --rm ghcr.io/cerkoryn/iagon-rust-node:2.0.4 start
+```
+
+With no config mounted, this should fail with a clear message telling you to run registration first.
+
+## Publishing
+
+The GitHub Actions workflow publishes to GitHub Container Registry:
+
+```text
+ghcr.io/cerkoryn/iagon-rust-node
+```
+
+Published tags:
+
+```text
+latest
+2.0.4
+sha-<git-sha>
+```
