@@ -29,7 +29,8 @@ ARG IAGON_NODE_VERSION
 ENV DEBIAN_FRONTEND=noninteractive \
     IAGON_MODE=start \
     IAGON_LOG_LEVEL=info \
-    IAGON_CONFIG_DIR=/root/iagon-node \
+    IAGON_CONFIG_DIR=/opt/iagon/iagon-node \
+    IAGON_LEGACY_CONFIG_DIR=/root/iagon-node \
     IAGON_STORAGE_PATH=/mnt/iagon-storage \
     IAGON_AUTO_YES=0
 
@@ -41,7 +42,7 @@ LABEL org.opencontainers.image.title="Iagon Rust Node" \
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates bash tini \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /root/iagon-node /mnt/iagon-storage /mnt/backup /run/openrc \
+    && mkdir -p /opt/iagon /root/iagon-node /mnt/iagon-storage /mnt/backup /run/openrc \
     && touch /run/openrc/softlevel
 
 COPY --from=installer /usr/local/bin/iagon-node /usr/local/bin/iagon-node
@@ -51,7 +52,7 @@ COPY entrypoint.sh /usr/local/bin/iagon-entrypoint
 RUN chmod +x /usr/local/bin/iagon-entrypoint /sbin/rc-service /sbin/rc-update \
     && test "$(iagon-node --version)" = "iagon-node ${IAGON_NODE_VERSION}"
 
-VOLUME ["/root/iagon-node", "/mnt/iagon-storage"]
+VOLUME ["/opt/iagon", "/mnt/iagon-storage"]
 EXPOSE 1024/tcp
 
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/iagon-entrypoint"]
