@@ -9,13 +9,13 @@ The image includes minimal OpenRC compatibility shims because the Iagon CLI chec
 ## Image
 
 ```text
-ghcr.io/cerkoryn/iagon-rust-node:0.1.0
+ghcr.io/cerkoryn/iagon-rust-node:0.1.1
 ```
 
 Image tags are container release versions, not Iagon binary versions. This image currently bundles:
 
 ```text
-iagon-node 2.0.4
+iagon-node 2.0.9
 ```
 
 Use a pinned image tag for node infrastructure after testing. The `latest` tag is published for convenience, but TrueNAS deployments should prefer a known-good pinned tag for repeatable rollback.
