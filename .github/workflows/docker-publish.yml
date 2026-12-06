@@ -6,9 +6,15 @@ on:
       - main
     tags:
       - "v*.*.*"
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
   pull_request:
     branches:
       - main
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
 
 env:
   IMAGE_NAME: ghcr.io/cerkoryn/iagon-rust-node

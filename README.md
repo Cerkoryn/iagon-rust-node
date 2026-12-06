@@ -1,212 +1,206 @@
-# Iagon Rust Node Docker Image
+# Iagon Storage Node on TrueNAS SCALE
 
-Container image for running the Iagon Rust storage node in Docker and TrueNAS Apps.
+> [!WARNING]
+> **The Docker image in this repository is no longer supported.** It runs Iagon's
+> V2 ("classic") Rust node. Iagon retires V2 at Cardano epoch 673
+> (2026-12-10 21:44 UTC), after which the image cannot run a node. It cannot be
+> updated to V3 either: V3 is installed and kept up to date by Iagon's own helper,
+> which runs as systemd services.
+>
+> To keep your node, migrate it to V3. On TrueNAS SCALE, follow the guide below.
+> The old image documentation is kept in
+> [docs/legacy-v2-docker-image.md](docs/legacy-v2-docker-image.md) for reference.
 
-This image replaces the legacy `iag-cli-linux` wrapper with Iagon's current `iagon-node` CLI. It is designed for a careful migration from an existing legacy node while keeping the existing storage and port paths stable.
+This guide runs Iagon's official V3 installer inside a TrueNAS **Container**
+(LXC). The node keeps its storage on your existing dataset, starts with the NAS,
+and is updated by Iagon's helper. You don't need a VM, a custom image or any open
+ports.
 
-The image includes minimal OpenRC compatibility shims because the Iagon CLI checks for a Linux service manager during registration/status operations, even when the node is intended to run in the foreground inside Docker.
+Tested on TrueNAS 25.10.4 with Iagon node and helper 3.1.35, migrating a node that
+ran this image. TrueNAS still labels Containers as experimental.
 
-## Image
+## What you need
 
-```text
-ghcr.io/cerkoryn/iagon-rust-node:0.1.1
-```
+- TrueNAS SCALE 25.10 or later, with Containers enabled on a pool.
+- The folders you mounted into the old app: the app/config folder (mounted at
+  `/opt/iagon`) and the storage folder (mounted at `/mnt/iagon-storage`).
+- The Cardano wallet that owns the node, to pair it with your account.
 
-Image tags are container release versions, not Iagon binary versions. This image currently bundles:
+The examples below assume the layout this image's docs recommended: one dataset,
+`/mnt/tank/iagon`, holding the folders `iagon-rust-app` and `iagon-storage`.
+Replace the paths with your own.
 
-```text
-iagon-node 2.0.9
-```
+## 1. Stop the old app and snapshot
 
-Use a pinned image tag for node infrastructure after testing. The `latest` tag is published for convenience, but TrueNAS deployments should prefer a known-good pinned tag for repeatable rollback.
+1. Stop the old app in **Apps**. A crash-looping app can show as stopped while
+   Docker keeps restarting it, so check from a NAS shell. Nothing should be `Up` or
+   `Restarting`:
 
-## Runtime Paths
+   ```bash
+   sudo docker ps -a --filter name=iagon --format '{{.Names}}\t{{.Status}}'
+   ```
 
-| Purpose | Container path |
+   If it is, stop it and keep it from coming back:
+
+   ```bash
+   sudo docker update --restart=no <name> && sudo docker stop <name>
+   ```
+
+   Never run the old app and the V3 node against the same files.
+
+2. Snapshot the dataset so you can roll back:
+
+   ```bash
+   sudo zfs snapshot -r tank/iagon@pre-v3
+   ```
+
+## 2. Give the container access to the folders
+
+A TrueNAS container's root user is UID `2147000001` on the host
+(`truenas_container_unpriv_root`).
+
+1. Hand the two folders to that user:
+
+   ```bash
+   sudo chown -R 2147000001:2147000001 /mnt/tank/iagon/iagon-rust-app /mnt/tank/iagon/iagon-storage
+   ```
+
+2. Let it pass through the parent dataset. Go to **Datasets**, select `iagon`,
+   click **Edit** on the **Permissions** card, then **Add Item**:
+   - **Who:** User, `truenas_container_unpriv_root`
+   - **Permissions:** Traverse (NFSv4 ACL) or Execute (POSIX ACL)
+   - **Flags:** No Inherit
+   - Leave **Apply permissions recursively** unchecked, then save.
+
+   Traverse lets the container reach the two folders without being able to list
+   or read anything else in the dataset.
+
+> If `iagon-rust-app` and `iagon-storage` are separate datasets rather than
+> folders, skip step 2.2. In section 3, add each one as its own disk (destination
+> `/opt/iagon` and `/mnt/iagon-storage`) and skip section 4.
+
+## 3. Create the container
+
+Go to **Containers**, then **Create New Container**:
+
+| Setting | Value |
 | --- | --- |
-| Rust node app/config state | `/opt/iagon` |
-| Migrated Rust config and identity | `/opt/iagon/iagon-node` |
-| Legacy config import path | `/root/iagon-node` |
-| Storage shard data | `/mnt/iagon-storage` |
-| Optional backup mount | `/mnt/backup` |
-| Node port | `1024/tcp` |
+| Name | `iagon-node` |
+| Image | **Browse Catalog**, then Debian **trixie** |
+| CPU Configuration | `2` |
+| Memory Size | `1 GiB` (the node and helper use under 100 MB) |
+| Disks | Source `/mnt/tank/iagon`, Destination `/mnt/iagon` |
+| Proxies | none |
+| Network | keep **Use default network settings** |
 
-## Modes
+TrueNAS can only mount whole datasets. Adding a folder gives "Source must be a
+dataset mountpoint", which is why the parent dataset is mounted and the folders
+are mapped in section 4.
 
-Set `IAGON_MODE` to choose what the container does.
+After creating it, select the container, click **Edit** and tick **Autostart**.
 
-| Mode | Behavior |
+## 4. Map the folders inside the container
+
+Select the container, open **Tools**, then **Shell**:
+
+```bash
+mkdir -p /opt/iagon /mnt/iagon-storage
+printf '%s\n' '/mnt/iagon/iagon-rust-app /opt/iagon none bind 0 0' '/mnt/iagon/iagon-storage /mnt/iagon-storage none bind 0 0' >> /etc/fstab
+systemctl daemon-reload && mount -a
+chmod 755 /opt/iagon
+```
+
+Restart the container from the TrueNAS UI, open a new shell and check that both
+mounts came back:
+
+```bash
+findmnt -l | grep iagon
+```
+
+Use bind mounts, not symlinks. The V3 node runs as its own non-root user, and the
+helper sets file ownership without following symlinks.
+
+## 5. Install V3 and pair the node
+
+```bash
+apt update && apt install -y curl ca-certificates
+grep -niE 'storage|path' /opt/iagon/iagon-node/config.toml
+curl -fsSL https://get.iagon.com/node | sh
+```
+
+- When the installer asks for the data folder, enter the storage path shown by
+  the `grep`. With this image's layout, that is `/mnt/iagon-storage`.
+- The installer finds the V2 node in `/opt/iagon/iagon-node` and takes it over. It
+  keeps the capacity on record.
+- It prints a pairing code that is valid for 24 hours. Treat it like a password.
+  Enter it at <https://migrate-v3.iagon.com> with the wallet that owns the node.
+
+Until you enter the code, the node log says
+`node is not in an account yet, enter its code in the dashboard`. The node retries
+at most once a minute, so give it a minute after pairing, then check:
+
+```bash
+iagon-helper --status
+```
+
+A working node shows:
+
+```text
+Node       running
+Relay      online since ...
+Classic    took over classic node <your V2 node ID>
+```
+
+V3 data goes into `iagon-v3-data` inside the storage folder. The V2 shard files
+are left beside it.
+
+## 6. Afterwards
+
+- **Ports:** V3 needs no inbound ports. It only connects out to Iagon's relays on
+  port 443. You can remove the old router port forward and the old app's port
+  mapping.
+- **Old app:** keep it stopped until V3 has run well past the cutoff, then delete
+  it. Keep the V2 shard files until Iagon confirms they are no longer needed.
+- **Backups:** snapshot both the Iagon dataset and the container's own dataset.
+  The container dataset holds the helper's services and its stored credentials.
+  On 25.10 it is `<pool>/.ix-virt/containers/iagon-node`:
+
+  ```bash
+  sudo zfs snapshot tank/.ix-virt/containers/iagon-node@v3-ok
+  sudo zfs snapshot -r tank/iagon@v3-ok
+  ```
+
+- **TrueNAS upgrades:** containers created on 25.10 are migrated automatically at
+  the first boot of TrueNAS 27. Take both snapshots before upgrading.
+- **Capacity:** the node offers the capacity on record from V2. If that is close
+  to your pool's free space, consider a quota on the dataset.
+
+## Troubleshooting
+
+| Symptom | Cause |
 | --- | --- |
-| `start` | Starts the node in the foreground. This is the normal runtime mode. |
-| `register-legacy` | Converts an existing legacy config mounted at `/root/iagon-node`. |
-| `register-auth-key` | Migrates an existing node using `IAGON_AUTH_KEY` and stores data in `/mnt/iagon-storage`. |
-| `register-new` | Registers a new node and stores data in `/mnt/iagon-storage`. |
-| `info` | Runs `iagon-node info`. The service-status field is not authoritative in this container. |
-| `version` | Prints `iagon-node --version`. |
-| `benchmark` | Runs `iagon-node benchmark`. |
-| `shell` | Opens `/bin/bash`. |
+| `Source must be a dataset mountpoint` when creating the container | You picked a folder. Mount the parent dataset (section 3). |
+| `Operation not permitted` on `/opt/iagon` or `/mnt/iagon/...` | The Traverse entry from step 2.2 is missing. |
+| `mount: ... permission denied` from `mount -a` | Same cause: the Traverse entry from step 2.2 is missing. |
+| Files show as `nobody` / `nogroup` in the container | The `chown` in step 2.1 wasn't applied to that folder. |
+| `node is not in an account yet` in the log | The node isn't paired yet. Enter the code at <https://migrate-v3.iagon.com>. |
 
-Command arguments may also be used as a mode override, for example:
+Useful commands inside the container:
 
 ```bash
-docker run --rm ghcr.io/cerkoryn/iagon-rust-node:0.1.0 version
+iagon-helper --status
+systemctl --no-pager status 'iagon*'
+journalctl -u iagon-node -n 50 --no-pager
 ```
 
-Keep `IAGON_CONFIG_DIR=/opt/iagon/iagon-node` for normal `start` and `info` usage. The Rust CLI does not expose a `--data-dir` flag for those commands, so the container refuses non-default config paths in those modes.
+## New node (no V2 to migrate)
 
-## Environment Variables
-
-| Variable | Default | Notes |
-| --- | --- | --- |
-| `IAGON_MODE` | `start` | Container operation mode. |
-| `IAGON_LOG_LEVEL` | `info` | Passed to `iagon-node --log`. Valid values are `error`, `warn`, `info`, `debug`, and `trace`. |
-| `IAGON_CONFIG_DIR` | `/opt/iagon/iagon-node` | Keep this default for normal runtime. |
-| `IAGON_LEGACY_CONFIG_DIR` | `/root/iagon-node` | Used only by `register-legacy` as the import source. |
-| `IAGON_STORAGE_PATH` | `/mnt/iagon-storage` | Used by auth-key and new-node registration modes. |
-| `IAGON_AUTO_YES` | `0` | Set to `1` to pass `--yes` to registration commands. |
-| `IAGON_AUTH_KEY` | unset | Required only for `register-auth-key`. |
-
-## Service Status in Containers
-
-Do not run `iagon-node service install`, `iagon-node service start`, or `iagon-node service stop` in this image. Those commands are for host OS service managers such as systemd or OpenRC. In Docker and TrueNAS, the container runtime is the service manager and `iagon-node start` is the foreground process.
-
-`iagon-node info` may show `Service Status: Stopped` even while the node is running correctly. That field reflects OS service-manager state, not Docker foreground-process state. Verify container runtime health with:
+The same container setup should work for a brand-new node, but this hasn't been
+tested here. Create a dataset, set its owner to `truenas_container_unpriv_root`,
+add it as the container's disk at `/mnt/iagon-data`, then install with that
+folder and pair the node in Iagon's dashboard:
 
 ```bash
-docker ps --filter name=iagon-rust
-docker logs ix-iagon-rust-iagon-rust-1
-docker exec -it ix-iagon-rust-iagon-rust-1 ps aux | grep '[i]agon-node'
+apt update && apt install -y curl ca-certificates
+curl -fsSL https://get.iagon.com/node | sh -s -- --data /mnt/iagon-data
 ```
-
-Healthy runtime signs include the container being `Up`, a running `iagon-node start --log info` process, logs containing `Startup signal sent successfully. is_active=true`, and port `1024/tcp` listening on the host.
-
-## TrueNAS Legacy Migration
-
-Do not run the legacy node and Rust node at the same time.
-
-Recommended mounts for the first Rust app:
-
-```text
-/mnt/Business/Crypto/Iagon/iagon-rust-app    -> /opt/iagon
-/mnt/Business/Crypto/Iagon/iagon-rust-config -> /root/iagon-node
-/mnt/Business/Crypto/Iagon/iagon-storage     -> /mnt/iagon-storage
-/mnt/Business/Crypto/Iagon/backup            -> /mnt/backup
-```
-
-The `/root/iagon-node` mount is the copied legacy config. The Rust CLI migrates that into `/opt/iagon/iagon-node`, so `/opt/iagon` must be mounted before running `register-legacy`.
-
-Recommended one-time conversion settings:
-
-```text
-Image: ghcr.io/cerkoryn/iagon-rust-node:0.1.0
-IAGON_MODE=register-legacy
-IAGON_AUTO_YES=1
-Restart policy: not "Unless Stopped" during registration
-```
-
-After registration completes, switch the same TrueNAS app to:
-
-```text
-IAGON_MODE=start
-IAGON_AUTO_YES=0
-Restart policy: Unless Stopped
-Host port: 1024
-Container port: 1024
-Protocol: TCP
-```
-
-Keep the `/opt/iagon` and `/mnt/iagon-storage` mounts for normal runtime. The legacy `/root/iagon-node` import mount can remain in place, but it is no longer the active Rust config after migration.
-
-Verify logs and the Iagon dashboard before deleting the old app definition or old backups.
-
-## Local Docker Examples
-
-Register a copied legacy config:
-
-```bash
-docker run --rm -it \
-  -e IAGON_MODE=register-legacy \
-  -e IAGON_AUTO_YES=1 \
-  -v /path/to/iagon-rust-app:/opt/iagon \
-  -v /path/to/iagon-rust-config:/root/iagon-node \
-  -v /path/to/iagon-storage:/mnt/iagon-storage \
-  ghcr.io/cerkoryn/iagon-rust-node:0.1.0
-```
-
-Start the node:
-
-```bash
-docker run -d \
-  --name iagon-rust-node \
-  -p 1024:1024/tcp \
-  -e IAGON_MODE=start \
-  -v /path/to/iagon-rust-app:/opt/iagon \
-  -v /path/to/iagon-storage:/mnt/iagon-storage \
-  ghcr.io/cerkoryn/iagon-rust-node:0.1.0
-```
-
-Run the version check:
-
-```bash
-docker run --rm \
-  -v /path/to/iagon-rust-app:/opt/iagon \
-  -v /path/to/iagon-storage:/mnt/iagon-storage \
-  ghcr.io/cerkoryn/iagon-rust-node:0.1.0 version
-```
-
-## Build
-
-```bash
-docker build \
-  --build-arg IMAGE_VERSION=0.1.0 \
-  --build-arg IAGON_NODE_VERSION=2.0.4 \
-  -t ghcr.io/cerkoryn/iagon-rust-node:0.1.0 .
-```
-
-The build verifies that the installed CLI reports:
-
-```text
-iagon-node 2.0.4
-```
-
-After building, run a local smoke test:
-
-```bash
-docker run --rm ghcr.io/cerkoryn/iagon-rust-node:0.1.0 version
-```
-
-This should print `iagon-node 2.0.4`.
-
-Check the OpenRC compatibility shim used by the Iagon CLI service-manager detection:
-
-```bash
-docker run --rm ghcr.io/cerkoryn/iagon-rust-node:0.1.0 shell -lc "test -f /run/openrc/softlevel && rc-service iagon-node status || true"
-```
-
-This should print `* status: stopped`, not `Only systemd and openrc are supported on Linux`. This validates the minimal compatibility shim only; it is not a runtime health check.
-
-Check the registration mode guardrail:
-
-```bash
-docker run --rm ghcr.io/cerkoryn/iagon-rust-node:0.1.0 start
-```
-
-With no config mounted, this should fail with a clear message telling you to run registration first.
-
-## Publishing
-
-The GitHub Actions workflow publishes to GitHub Container Registry:
-
-```text
-ghcr.io/cerkoryn/iagon-rust-node
-```
-
-Published tags:
-
-```text
-latest
-0.1.0
-sha-<git-sha>
-```
-
-Create release tags with the container image version, for example `v0.1.0`. The workflow uses that tag for the image tag and OCI image version label while keeping `IAGON_NODE_VERSION` as the bundled binary version check.
